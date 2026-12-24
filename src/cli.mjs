@@ -32,8 +32,8 @@ Exit codes:
 
 --direct probes the endpoint over HTTPS without credentials. Auth-gated (HTTP 401/403)
 endpoints hash stable WWW-Authenticate posture (auth_capture_version 1) rather than
-tools/list. Legacy auth_gated pins with null full_digest or missing auth_capture_version
-cannot be compared: re-pin, or use API mode against a fresh observation.
+tools/list. Legacy auth_gated pins with null full_digest cannot be compared: re-pin
+with pomble-watch init, or use API mode against a fresh observation.
 
 Pomble Watch never auto-updates or auto-trusts the latest upstream state.
 `;
@@ -209,13 +209,20 @@ async function cmdDiff(flags, { fetchImpl, stdout, stderr, env = process.env }) 
 
   let anyDrift = false;
   for (const r of result.results || []) {
+    // Prefer check's authoritative diff (digest-aware for auth_gated). Recomputing
+    // semanticDiff alone can false-flag when the API omits www_authenticate.
     const diff = r.diff || semanticDiff(r.locked, r.live);
     print(stdout, formatDiffReport(r.url, diff));
     if (r.drifted && (r.driftReasons || []).length) {
       print(stdout, `drift reasons: ${(r.driftReasons || []).join('; ')}`);
     }
     print(stdout, '');
-    if (r.drifted || diff.changed) anyDrift = true;
+    if (r.unsupported) {
+      return EXIT.ERROR;
+    }
+    // Align with check: matched endpoints are not drift even if a sparse payload
+    // would make a naive surface diff look different.
+    if (r.drifted) anyDrift = true;
   }
 
   return anyDrift ? EXIT.DRIFT : EXIT.MATCH;

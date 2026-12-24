@@ -37,33 +37,58 @@ function statusOf(snapshot) {
   return snapshot.state || snapshot.status || null;
 }
 
+/** Underlying observation kind, ignoring display-only `stale`. */
+function comparableKind(snapshot) {
+  const raw = statusOf(snapshot);
+  if (raw === 'stale') {
+    const underlying =
+      snapshot.stored_state
+      || snapshot.observation_state
+      || snapshot.underlying_state
+      || null;
+    if (underlying && underlying !== 'stale') return underlying;
+    return null;
+  }
+  return raw;
+}
+
 const REPIN_HINT =
-  'Re-pin with `pomble-watch init --direct` (or approve a fresh observation via the API) so the lockfile carries auth_capture_version and a deterministic auth posture digest.';
+  'Re-pin with `pomble-watch init` (or approve a fresh observation via the API) so the lockfile carries a deterministic auth posture digest.';
 
 /**
  * Detect comparisons that cannot be performed validly.
  * Returns a human-readable reason, or null when comparison may proceed.
+ *
+ * A valid 64-hex `full_digest` is enough for an auth_gated pin: mtb-io/pomble
+ * lockfile export omits `auth_capture_version` on the pin itself.
  */
 export function unsupportedComparisonReason(locked, live) {
   const lockedStatus = statusOf(locked);
   const liveStatus = statusOf(live);
+  const lockedKind = comparableKind(locked);
+  const liveKind = comparableKind(live);
+
+  // `stale` is a freshness overlay, not an observation kind. Never treat it as
+  // an auth_gated kind mismatch with a re-pin hint; stale handling is separate.
+  if (lockedStatus === 'stale' || liveStatus === 'stale') {
+    return null;
+  }
 
   if (
-    (lockedStatus === 'auth_gated' || liveStatus === 'auth_gated')
-    && lockedStatus
-    && liveStatus
-    && lockedStatus !== liveStatus
+    (lockedKind === 'auth_gated' || liveKind === 'auth_gated')
+    && lockedKind
+    && liveKind
+    && lockedKind !== liveKind
   ) {
     return (
-      `unsupported comparison: lockfile status is ${lockedStatus} but live observation is ${liveStatus} `
+      `unsupported comparison: lockfile status is ${lockedKind} but live observation is ${liveKind} `
       + `(auth posture digests are not comparable with capability digests). ${REPIN_HINT}`
     );
   }
 
-  if (lockedStatus === 'auth_gated' && liveStatus === 'auth_gated') {
+  if (lockedKind === 'auth_gated' && liveKind === 'auth_gated') {
     const lockedDigestOk = isSha256Hex(locked.full_digest);
     const liveDigestOk = isSha256Hex(live.full_digest);
-    const lockedFresh = hasFreshAuthCapture(locked);
     const liveFresh = hasFreshAuthCapture(live);
 
     if (!lockedDigestOk) {
@@ -72,12 +97,7 @@ export function unsupportedComparisonReason(locked, live) {
         + `(legacy pre-auth_capture_version baseline). ${REPIN_HINT}`
       );
     }
-    if (!lockedFresh) {
-      return (
-        'unsupported comparison: lockfile auth_gated pin is missing auth_capture_version '
-        + `${AUTH_CAPTURE_VERSION} (legacy or incomplete pin). ${REPIN_HINT}`
-      );
-    }
+    // auth_capture_version is optional on lockfile pins (pomble export omits it).
     if (!liveDigestOk) {
       if (!liveFresh) {
         return (
@@ -136,15 +156,23 @@ export function compareEndpoint(locked, live) {
     };
   }
 
-  const diff = semanticDiff(locked, live);
-  const bothAuthGated = lockedStatus === 'auth_gated' && liveStatus === 'auth_gated';
+  const stale = Boolean(live.stale) || liveStatus === 'stale';
+  const lockedKind = comparableKind(locked) || lockedStatus;
+  const liveKind = comparableKind(live) || (stale ? lockedKind : liveStatus);
+  const bothAuthGated = lockedKind === 'auth_gated' && liveKind === 'auth_gated';
+
+  const diff = semanticDiff(
+    { ...locked, state: lockedKind, status: lockedKind },
+    { ...live, state: liveKind, status: liveKind },
+  );
   const digestMatch = digestsEqual(locked.full_digest, live.full_digest);
   const toolsMatch = toolDigestsEqual(locked.tool_digests, live.tool_digests);
   const authMatch = digestsEqual(
     locked.oauth_metadata_digest,
     live.oauth_metadata_digest,
   );
-  const statusMatch = String(lockedStatus) === String(liveStatus);
+  // `stale` is a freshness overlay: do not invent status drift or re-pin advice.
+  const statusMatch = stale || String(lockedStatus) === String(liveStatus);
   const spotsMatch = blindSpotsEqual(locked.blind_spots, live.blind_spots);
 
   const driftReasons = [];
@@ -183,9 +211,8 @@ export function compareEndpoint(locked, live) {
   }
 
   const drifted = driftReasons.length > 0;
-  const stale = Boolean(live.stale) || liveStatus === 'stale';
-  const incomplete = liveStatus === 'incomplete';
-  const authGated = liveStatus === 'auth_gated';
+  const incomplete = liveStatus === 'incomplete' || liveKind === 'incomplete';
+  const authGated = liveKind === 'auth_gated' || lockedKind === 'auth_gated';
 
   return {
     url: locked.url,

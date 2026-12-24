@@ -161,7 +161,7 @@ When an endpoint is `auth_gated` or `incomplete`, the Job Summary lists **explic
 
 Pomble Watch does not collect production MCP access tokens. In `--direct` mode, HTTP 401/403 responses are recorded as `auth_gated` with a deterministic RFC 8785 JCS + SHA-256 `full_digest` over stable authentication posture (`auth_capture_version: 1`: lowercased WWW-Authenticate scheme, stable params such as `realm` / `scope` / `resource_metadata`, OAuth / RFC 9728 metadata, and sorted `blind_spots`). Volatile params (`error`, `nonce`, `state`, …) are ignored.
 
-Legacy `auth_gated` lockfile pins with `full_digest: null` or missing `auth_capture_version` cannot be compared: the CLI reports an explicit unsupported comparison (exit `2`) and asks you to re-pin, rather than a misleading capability-drift warning. Prefer API mode when you want hosted observations for the same pin.
+Legacy `auth_gated` lockfile pins with `full_digest: null` cannot be compared: the CLI reports an explicit unsupported comparison (exit `2`) and asks you to re-pin with `pomble-watch init`, rather than a misleading capability-drift warning. Pins exported from mtb-io/pomble with a valid 64-hex digest (even without `auth_capture_version` on the lockfile entry) are comparable. Prefer API mode when you want hosted observations for the same pin.
 
 ## How Pomble Watch complements free local tools
 

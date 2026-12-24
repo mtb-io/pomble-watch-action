@@ -9,15 +9,20 @@ import {
   parseWwwAuthenticateChallenge,
 } from '../src/canonical.mjs';
 import { compareEndpoint, runCheck, unsupportedComparisonReason } from '../src/check.mjs';
+import { runCli } from '../src/cli.mjs';
 import { semanticDiff } from '../src/diff.mjs';
 import { EXIT, STATUS } from '../src/exit-codes.mjs';
 import { endpointFromObservation } from '../src/lockfile.mjs';
 import { observeMcpEndpoint } from '../src/observe.mjs';
 import {
   AUTH_CAPTURE_VERSION as HELPER_AUTH_CAPTURE_VERSION,
+  apiObservationRoute,
   buildLockfileDoc,
+  captureStreams,
   mcpAuthGatedRoute,
   mockFetch,
+  withTempDir,
+  writeTempLockfile,
 } from './helpers.mjs';
 
 const URL = 'https://mcp.example.com/mcp';
@@ -225,38 +230,178 @@ describe('auth_gated --direct digest (PR #17 parity)', () => {
     assert.equal(result.results[0].unsupported, true);
   });
 
-  it('emits unsupported when auth_capture_version is missing on the lockfile pin', () => {
-    const digest = canonicaliseAuthGated({
+  it('accepts pomble-exported auth_gated pins without auth_capture_version (API + direct)', async () => {
+    const [authRoute, metaRoute, fixture] = mcpAuthGatedRoute(URL);
+    // Real mtb-io/pomble watch-lockfile export shape: valid digest, no auth_capture_version.
+    const pombleExportPin = {
+      url: URL,
+      host: 'mcp.example.com',
+      status: 'auth_gated',
+      full_digest: fixture.full_digest,
+      tool_digests: {},
+      oauth_metadata_digest: fixture.oauth.digest,
+      blind_spots: fixture.blind_spots,
+    };
+    assert.equal(pombleExportPin.auth_capture_version, undefined);
+    assert.equal(hasFreshAuthCapture(pombleExportPin), false);
+
+    const lockfile = {
+      lockfileVersion: 1,
+      canonical_schema_version: 'v1-jcs-rfc8785',
+      approved_at: '2026-12-24T10:00:00.000Z',
+      approved_by: 'pomble-export',
+      endpoints: [pombleExportPin],
+    };
+
+    const apiResult = await runCheck(lockfile, {
+      mode: 'api',
+      apiUrl: 'https://pomblebot.com',
+      fetchImpl: mockFetch([
+        apiObservationRoute(URL, {
+          url: URL,
+          state: 'auth_gated',
+          full_digest: fixture.full_digest,
+          tool_digests: {},
+          tools: [],
+          oauth_metadata_digest: fixture.oauth.digest,
+          blind_spots: fixture.blind_spots,
+          // Sparse API shape: no www_authenticate on the observation payload.
+        }),
+      ]),
+    });
+    assert.equal(apiResult.status, STATUS.MATCH);
+    assert.equal(apiResult.exitCode, EXIT.MATCH);
+    assert.equal(apiResult.results[0].unsupported, false);
+
+    const directResult = await runCheck(lockfile, {
+      mode: 'direct',
+      fetchImpl: mockFetch([authRoute, metaRoute]),
+    });
+    assert.equal(directResult.status, STATUS.MATCH);
+    assert.equal(directResult.exitCode, EXIT.MATCH);
+    assert.equal(directResult.results[0].unsupported, false);
+  });
+
+  it('diff exits 0 when init pin www_authenticate is absent from matching API observation', async () => {
+    const [authRoute, metaRoute, fixture] = mcpAuthGatedRoute(URL);
+    const initPin = endpointFromObservation(
+      {
+        url: URL,
+        state: 'auth_gated',
+        full_digest: fixture.full_digest,
+        tool_digests: {},
+        tools: [],
+        oauth_metadata_digest: fixture.oauth.digest,
+        blind_spots: fixture.blind_spots,
+        auth_capture_version: AUTH_CAPTURE_VERSION,
+        www_authenticate: fixture.www_authenticate,
+        resource_metadata_url: fixture.resource_metadata_url,
+      },
+      { url: URL },
+    );
+    assert.ok(initPin.www_authenticate);
+
+    const lockfile = {
+      lockfileVersion: 1,
+      canonical_schema_version: 'v1-jcs-rfc8785',
+      approved_at: '2026-12-24T10:00:00.000Z',
+      approved_by: 'init-tester',
+      endpoints: [initPin],
+    };
+
+    const apiLive = {
+      url: URL,
       state: 'auth_gated',
-      www_authenticate: { scheme: 'bearer', params: { realm: 'mcp' } },
-      blind_spots: ['AUTH_GATED_TOOLS_LIST'],
-    }).full_digest;
-    const locked = {
+      full_digest: fixture.full_digest,
+      tool_digests: {},
+      tools: [],
+      oauth_metadata_digest: fixture.oauth.digest,
+      blind_spots: fixture.blind_spots,
+      // pomble latest-observation omits raw www_authenticate.
+    };
+    assert.equal(apiLive.www_authenticate, undefined);
+
+    const surface = semanticDiff(initPin, apiLive);
+    assert.equal(surface.auth_changed, false);
+    assert.equal(surface.changed, false);
+
+    const compared = compareEndpoint(initPin, apiLive);
+    assert.equal(compared.matched, true);
+    assert.equal(compared.drifted, false);
+    assert.equal(compared.diff.changed, false);
+
+    await withTempDir(async (dir) => {
+      const lockPath = await writeTempLockfile(dir, lockfile);
+      const streams = captureStreams();
+      const code = await runCli(
+        ['diff', '--lockfile', lockPath, '--api', 'https://pomblebot.com'],
+        {
+          fetchImpl: mockFetch([apiObservationRoute(URL, apiLive)]),
+          stdout: streams.stdout,
+          stderr: streams.stderr,
+        },
+      );
+      assert.equal(code, EXIT.MATCH);
+      assert.match(streams.out(), /no semantic change|no drift/);
+      assert.doesNotMatch(streams.out(), /auth metadata changed/);
+    });
+
+    // Keep unused destructure from route builder honest for linters.
+    assert.ok(authRoute && metaRoute);
+  });
+
+  it('does not treat status stale as an auth_gated kind mismatch', async () => {
+    const [, , fixture] = mcpAuthGatedRoute(URL);
+    const lockfile = buildLockfileDoc({
       url: URL,
       status: 'auth_gated',
-      full_digest: digest,
-      tool_digests: {},
-      oauth_metadata_digest: null,
-      blind_spots: ['AUTH_GATED_TOOLS_LIST'],
       tools: [],
-    };
-    const live = {
+      full_digest: fixture.full_digest,
+      oauth_metadata_digest: fixture.oauth.digest,
+      blind_spots: fixture.blind_spots,
+    });
+    // pomble export shape: no auth_capture_version on the pin.
+    delete lockfile.endpoints[0].auth_capture_version;
+
+    const staleLive = {
       url: URL,
-      state: 'auth_gated',
-      full_digest: digest,
-      auth_capture_version: AUTH_CAPTURE_VERSION,
+      status: 'stale',
+      state: 'stale',
+      stale: true,
+      full_digest: fixture.full_digest,
       tool_digests: {},
-      oauth_metadata_digest: null,
-      blind_spots: ['AUTH_GATED_TOOLS_LIST'],
       tools: [],
-      www_authenticate: { scheme: 'bearer', params: { realm: 'mcp' } },
+      oauth_metadata_digest: fixture.oauth.digest,
+      blind_spots: fixture.blind_spots,
     };
-    assert.equal(hasFreshAuthCapture(locked), false);
-    const reason = unsupportedComparisonReason(locked, live);
-    assert.match(reason, /missing auth_capture_version/);
-    const compared = compareEndpoint(locked, live);
-    assert.equal(compared.unsupported, true);
-    assert.equal(compared.drifted, false);
+
+    assert.equal(unsupportedComparisonReason(lockfile.endpoints[0], staleLive), null);
+    const compared = compareEndpoint(lockfile.endpoints[0], staleLive);
+    assert.equal(compared.unsupported, false);
+    assert.equal(compared.stale, true);
+    assert.doesNotMatch(String(compared.unsupportedReason || ''), /re-pin/i);
+    assert.ok(!compared.driftReasons.some((r) => /re-pin|unsupported/i.test(r)));
+
+    const warn = await runCheck(lockfile, {
+      mode: 'api',
+      apiUrl: 'https://pomblebot.com',
+      fetchImpl: mockFetch([apiObservationRoute(URL, staleLive)]),
+      failOnStale: false,
+    });
+    assert.equal(warn.status, STATUS.MATCH);
+    assert.equal(warn.exitCode, EXIT.MATCH);
+    assert.equal(warn.results[0].stale, true);
+
+    const fail = await runCheck(lockfile, {
+      mode: 'api',
+      apiUrl: 'https://pomblebot.com',
+      fetchImpl: mockFetch([apiObservationRoute(URL, staleLive)]),
+      failOnStale: true,
+    });
+    assert.equal(fail.status, STATUS.POLICY_FAILURE);
+    assert.equal(fail.exitCode, EXIT.POLICY);
+    assert.ok(fail.policyFailures.some((p) => p.kind === 'stale'));
+    assert.doesNotMatch(fail.diffSummary || '', /re-pin/i);
   });
 
   it('emits unsupported for ok vs auth_gated kind mismatch', () => {
@@ -274,6 +419,8 @@ describe('auth_gated --direct digest (PR #17 parity)', () => {
     const compared = compareEndpoint(locked, live);
     assert.equal(compared.unsupported, true);
     assert.match(compared.unsupportedReason, /not comparable/);
+    assert.match(compared.unsupportedReason, /pomble-watch init/);
+    assert.doesNotMatch(compared.unsupportedReason, /init --direct/);
     assert.equal(compared.drifted, false);
   });
 

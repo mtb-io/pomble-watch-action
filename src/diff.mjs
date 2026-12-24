@@ -118,7 +118,57 @@ function resourceMetadataKey(snapshot) {
   return null;
 }
 
+function fullDigestOf(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  if (typeof snapshot.full_digest !== 'string') return null;
+  if (!/^[0-9a-fA-F]{64}$/.test(snapshot.full_digest)) return null;
+  return snapshot.full_digest.toLowerCase();
+}
+
+function observationKind(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const raw = snapshot.state || snapshot.status || null;
+  if (raw === 'stale') {
+    return snapshot.stored_state
+      || snapshot.observation_state
+      || snapshot.underlying_state
+      || null;
+  }
+  return raw;
+}
+
 function authSurfaceChanged(previous, current) {
+  const prevState = observationKind(previous) || previous?.state || previous?.status || null;
+  const currState = observationKind(current) || current?.state || current?.status || null;
+
+  // Align with check: when both are auth_gated and full_digest matches, the
+  // digest is authoritative. Sparse API observations that omit raw
+  // www_authenticate must not invent auth_changed.
+  if (prevState === 'auth_gated' && currState === 'auth_gated') {
+    const prevDigest = fullDigestOf(previous);
+    const currDigest = fullDigestOf(current);
+    if (prevDigest && currDigest && prevDigest === currDigest) {
+      return false;
+    }
+  }
+
+  // Display-only stale overlay is not an auth kind change.
+  if (
+    (previous?.state === 'stale' || previous?.status === 'stale'
+      || current?.state === 'stale' || current?.status === 'stale')
+    && prevState
+    && currState
+    && prevState === currState
+  ) {
+    // Continue to oauth/www/resource checks with resolved kinds.
+  } else if (
+    (previous?.state === 'stale' || previous?.status === 'stale'
+      || current?.state === 'stale' || current?.status === 'stale')
+    && (!prevState || !currState)
+  ) {
+    // Cannot resolve underlying kind; do not invent auth_changed from stale alone.
+  }
+
   const prevOauth = oauthDigestOf(previous);
   const currOauth = oauthDigestOf(current);
   if (prevOauth !== currOauth && (prevOauth != null || currOauth != null)) return true;
@@ -131,8 +181,6 @@ function authSurfaceChanged(previous, current) {
   const currResource = resourceMetadataKey(current);
   if (prevResource !== currResource && (prevResource != null || currResource != null)) return true;
 
-  const prevState = previous?.state || previous?.status || null;
-  const currState = current?.state || current?.status || null;
   if (
     (prevState === 'auth_gated' || currState === 'auth_gated')
     && prevState
