@@ -10,5 +10,6 @@ export const STATUS = Object.freeze({
   MATCH: 'match',
   DRIFT: 'drift',
   POLICY_FAILURE: 'policy_failure',
+  UNSUPPORTED: 'unsupported',
   ERROR: 'error',
 });

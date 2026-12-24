@@ -67,7 +67,7 @@ Exit codes:
 | ---: | --- |
 | `0` | Match |
 | `1` | Drift detected |
-| `2` | Error / invalid lockfile |
+| `2` | Error / invalid lockfile / unsupported comparison |
 | `3` | Stale / incomplete policy failure (`--fail-on-stale` / `--fail-on-incomplete`) |
 
 ### `pomble-watch diff`
@@ -151,11 +151,17 @@ jobs:
 
 | Output | Description |
 | --- | --- |
-| `status` | `match` \| `drift` \| `policy_failure` \| `error` |
+| `status` | `match` \| `drift` \| `policy_failure` \| `unsupported` \| `error` |
 | `drift-count` | Number of endpoints with unapproved drift |
 | `diff-summary` | Short semantic summary |
 
 When an endpoint is `auth_gated` or `incomplete`, the Job Summary lists **explicit `blind_spots`**. Pomble Watch does not invent 0-100 coverage or trust scores.
+
+### Auth-gated endpoints and `--direct`
+
+Pomble Watch does not collect production MCP access tokens. In `--direct` mode, HTTP 401/403 responses are recorded as `auth_gated` with a deterministic RFC 8785 JCS + SHA-256 `full_digest` over stable authentication posture (`auth_capture_version: 1`: lowercased WWW-Authenticate scheme, stable params such as `realm` / `scope` / `resource_metadata`, OAuth / RFC 9728 metadata, and sorted `blind_spots`). Volatile params (`error`, `nonce`, `state`, …) are ignored.
+
+Legacy `auth_gated` lockfile pins with `full_digest: null` cannot be compared: the CLI reports an explicit unsupported comparison (exit `2`) and asks you to re-pin with `pomble-watch init`, rather than a misleading capability-drift warning. Pins exported from mtb-io/pomble with a valid 64-hex digest (even without `auth_capture_version` on the lockfile entry) are comparable. Prefer API mode when you want hosted observations for the same pin.
 
 ## How Pomble Watch complements free local tools
 
@@ -173,6 +179,8 @@ Use the local tools for developer laptops, sandboxes, and package-corpus researc
 ## Canonicalisation
 
 Digests use **`v1-jcs-rfc8785`**: RFC 8785 JSON Canonicalization Scheme, tools sorted by name, MCP envelope `_meta` stripped (SEP-1766). Schema property names such as `created_at` are **not** stripped; a recursive name-based strip would hide real drift.
+
+Auth-gated digests use the same JCS + SHA-256 pipeline over authentication posture (aligned with mtb-io/pomble Watch), not over `tools/list`.
 
 ## Development
 

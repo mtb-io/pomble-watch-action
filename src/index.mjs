@@ -1,4 +1,14 @@
-export { CANONICAL_VERSION, canonicaliseCapability, sha256Hex } from './canonical.mjs';
+export {
+  AUTH_CAPTURE_VERSION,
+  CANONICAL_VERSION,
+  canonicaliseAuthGated,
+  canonicaliseCapability,
+  hasFreshAuthCapture,
+  normaliseWwwAuthenticateChallenge,
+  parseWwwAuthenticateChallenge,
+  resolveAuthGatedFullDigest,
+  sha256Hex,
+} from './canonical.mjs';
 export { semanticDiff, formatDiffReport, summariseDiff } from './diff.mjs';
 export {
   LOCKFILE_VERSION,
@@ -10,7 +20,7 @@ export {
   endpointFromObservation,
   LockfileError,
 } from './lockfile.mjs';
-export { runCheck, compareEndpoint } from './check.mjs';
+export { runCheck, compareEndpoint, unsupportedComparisonReason } from './check.mjs';
 export { observeMcpEndpoint } from './observe.mjs';
 export { fetchLatestObservation, fetchVerification, DEFAULT_API_URL } from './api.mjs';
 export { formatJobSummary, writeStepSummary } from './summary.mjs';

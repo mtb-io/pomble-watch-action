@@ -157,6 +157,8 @@ describe('Loki PR10 BLOCKER-2 hardened fetch', () => {
     assert.equal(obs.state, 'auth_gated');
     assert.ok(obs.blind_spots.includes('NO_RFC9728_RESOURCE_METADATA'));
     assert.equal(obs.resource_metadata_url, null);
+    assert.equal(obs.auth_capture_version, 1);
+    assert.match(obs.full_digest, /^[0-9a-f]{64}$/);
   });
 
   it('manual redirects refuse TLS downgrade to http', async () => {

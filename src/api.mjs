@@ -240,7 +240,7 @@ export async function fetchVerification(subjectOrSlug, {
 
 export function normaliseObservation(raw, fallbackUrl) {
   const status = raw.state || raw.status || 'error';
-  return {
+  const out = {
     url: raw.url || raw.canonical_url || fallbackUrl,
     final_url: raw.final_url || raw.url || fallbackUrl,
     host: raw.host || null,
@@ -258,4 +258,20 @@ export function normaliseObservation(raw, fallbackUrl) {
     observed_at: raw.observed_at || null,
     stale: Boolean(raw.stale) || status === 'stale',
   };
+  if (raw.auth_capture_version != null) {
+    out.auth_capture_version = raw.auth_capture_version;
+  }
+  if (raw.www_authenticate != null) {
+    out.www_authenticate = raw.www_authenticate;
+  }
+  if (typeof raw.www_authenticate_header === 'string') {
+    out.www_authenticate_header = raw.www_authenticate_header;
+  }
+  if (typeof raw.www_authenticate_digest === 'string') {
+    out.www_authenticate_digest = raw.www_authenticate_digest;
+  }
+  if (typeof raw.resource_metadata_url === 'string' || raw.resource_metadata_url === null) {
+    out.resource_metadata_url = raw.resource_metadata_url;
+  }
+  return out;
 }

@@ -43,7 +43,7 @@ inputs:
 
 outputs:
   status:
-    description: Result status (match, drift, policy_failure, error)
+    description: Result status (match, drift, policy_failure, unsupported, error)
     value: ${{ steps.run.outputs.status }}
   drift-count:
     description: Number of endpoints with unapproved drift

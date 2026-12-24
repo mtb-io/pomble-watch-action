@@ -69,28 +69,31 @@ describe('compareEndpoint / runCheck', () => {
   });
 
   it('treats declared auth_gated baselines as a match when digests align', async () => {
-    const [authRoute, metaRoute, { oauth }] = mcpAuthGatedRoute(URL);
+    const [authRoute, metaRoute, fixture] = mcpAuthGatedRoute(URL);
     const lockfile = buildLockfileDoc({
       url: URL,
       status: 'auth_gated',
       tools: [],
-      blind_spots: ['AUTH_GATED_TOOLS_LIST'],
-      oauth_metadata_digest: oauth.digest,
+      full_digest: fixture.full_digest,
+      blind_spots: fixture.blind_spots,
+      oauth_metadata_digest: fixture.oauth.digest,
+      auth_capture_version: fixture.auth_capture_version,
+      www_authenticate: fixture.www_authenticate,
+      resource_metadata_url: fixture.resource_metadata_url,
     });
-    // Override: auth_gated ok entries do not require full_digest
-    lockfile.endpoints[0].full_digest = null;
-    lockfile.endpoints[0].tool_digests = {};
-    lockfile.endpoints[0].tools = [];
 
     const fetchImpl = mockFetch([
       apiObservationRoute(URL, {
         url: URL,
         state: 'auth_gated',
-        full_digest: null,
+        full_digest: fixture.full_digest,
         tool_digests: {},
         tools: [],
-        oauth_metadata_digest: oauth.digest,
-        blind_spots: ['AUTH_GATED_TOOLS_LIST'],
+        oauth_metadata_digest: fixture.oauth.digest,
+        blind_spots: fixture.blind_spots,
+        auth_capture_version: fixture.auth_capture_version,
+        www_authenticate: fixture.www_authenticate,
+        resource_metadata_url: fixture.resource_metadata_url,
       }),
       authRoute,
       metaRoute,
@@ -103,7 +106,7 @@ describe('compareEndpoint / runCheck', () => {
     });
     assert.equal(result.status, STATUS.MATCH);
     assert.equal(result.exitCode, EXIT.MATCH);
-    assert.deepEqual(result.results[0].blind_spots, ['AUTH_GATED_TOOLS_LIST']);
+    assert.deepEqual(result.results[0].blind_spots, fixture.blind_spots);
   });
 
   it('fails with exit 3 on incomplete when --fail-on-incomplete (default)', async () => {
@@ -219,7 +222,9 @@ describe('compareEndpoint / runCheck', () => {
       blind_spots: ['AUTH_GATED_TOOLS_LIST', 'NO_RFC9728_RESOURCE_METADATA'],
       oauth_metadata_digest: null,
     });
-    assert.equal(compared.drifted, true);
+    // ok vs auth_gated is an unsupported kind mismatch, not capability drift.
+    assert.equal(compared.unsupported, true);
+    assert.equal(compared.drifted, false);
     assert.deepEqual(compared.blind_spots, [
       'AUTH_GATED_TOOLS_LIST',
       'NO_RFC9728_RESOURCE_METADATA',

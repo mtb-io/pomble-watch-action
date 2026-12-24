@@ -3,9 +3,13 @@ import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  AUTH_CAPTURE_VERSION,
+  canonicaliseAuthGated,
   canonicaliseCapability,
   canonicaliseOauthMetadata,
   jcsCanonicalize,
+  normaliseWwwAuthenticateChallenge,
+  parseWwwAuthenticateChallenge,
   sha256Hex,
 } from '../src/canonical.mjs';
 
@@ -56,25 +60,39 @@ export function buildLockfileDoc({
   oauth_metadata_digest = null,
   approved_by = 'test@mtb',
   approved_at = '2026-12-24T10:00:00.000Z',
+  full_digest = undefined,
+  auth_capture_version = undefined,
+  www_authenticate = undefined,
+  resource_metadata_url = undefined,
 } = {}) {
   const canon = digestTools(tools);
+  const endpoint = {
+    url,
+    host: new URL(url).host,
+    status,
+    full_digest: full_digest !== undefined
+      ? full_digest
+      : (status === 'ok' ? canon.full_digest : null),
+    tool_digests: status === 'ok' ? canon.tool_digests : {},
+    oauth_metadata_digest,
+    blind_spots,
+    tools: status === 'ok' ? canon.tools : [],
+  };
+  if (auth_capture_version !== undefined) {
+    endpoint.auth_capture_version = auth_capture_version;
+  }
+  if (www_authenticate !== undefined) {
+    endpoint.www_authenticate = www_authenticate;
+  }
+  if (resource_metadata_url !== undefined) {
+    endpoint.resource_metadata_url = resource_metadata_url;
+  }
   return {
     lockfileVersion: 1,
     canonical_schema_version: 'v1-jcs-rfc8785',
     approved_at,
     approved_by,
-    endpoints: [
-      {
-        url,
-        host: new URL(url).host,
-        status,
-        full_digest: status === 'ok' ? canon.full_digest : null,
-        tool_digests: status === 'ok' ? canon.tool_digests : {},
-        oauth_metadata_digest,
-        blind_spots,
-        tools: status === 'ok' ? canon.tools : [],
-      },
-    ],
+    endpoints: [endpoint],
   };
 }
 
@@ -156,17 +174,39 @@ export function mcpAuthGatedRoute(endpointUrl, {
     resource: endpointUrl,
     authorization_servers: ['https://auth.example.com'],
   },
+  wwwAuthenticateParams = null,
+  includeResourceMetadata = true,
 } = {}) {
-  const oauth = canonicaliseOauthMetadata(metadata);
+  const oauth = includeResourceMetadata ? canonicaliseOauthMetadata(metadata) : {
+    digest: null,
+    metadata: null,
+  };
+  const params = wwwAuthenticateParams || {
+    realm: 'mcp',
+    ...(includeResourceMetadata && resourceMetadataUrl
+      ? { resource_metadata: resourceMetadataUrl }
+      : {}),
+  };
   // Build the challenge from parts so tooling does not redact the header fixture.
-  const challenge =
-    'Bearer ' +
-    'realm=' +
-    JSON.stringify('mcp') +
-    ', ' +
-    'resource_metadata=' +
-    JSON.stringify(resourceMetadataUrl);
-  return [
+  const paramParts = Object.entries(params).map(
+    ([key, value]) => `${key}=${JSON.stringify(String(value))}`,
+  );
+  const challenge = `Bearer ${paramParts.join(', ')}`;
+  const wwwNorm = normaliseWwwAuthenticateChallenge(
+    parseWwwAuthenticateChallenge(challenge),
+  );
+  const authCanon = canonicaliseAuthGated({
+    state: 'auth_gated',
+    oauth_metadata: includeResourceMetadata ? metadata : null,
+    oauth_metadata_digest: oauth.digest,
+    www_authenticate: wwwNorm,
+    resource_metadata_url: includeResourceMetadata ? resourceMetadataUrl : null,
+    auth_capture_version: AUTH_CAPTURE_VERSION,
+    blind_spots: includeResourceMetadata
+      ? ['AUTH_GATED_TOOLS_LIST']
+      : ['AUTH_GATED_TOOLS_LIST', 'NO_RFC9728_RESOURCE_METADATA'],
+  });
+  const routes = [
     {
       match: (href) => href === endpointUrl,
       handle: async () =>
@@ -175,13 +215,25 @@ export function mcpAuthGatedRoute(endpointUrl, {
           'content-type': 'application/json',
         }),
     },
-    {
+  ];
+  if (includeResourceMetadata && resourceMetadataUrl) {
+    routes.push({
       match: (href) => href === resourceMetadataUrl,
       handle: async () => jsonResponse(200, metadata),
-    },
-    { oauth },
-  ];
+    });
+  }
+  routes.push({
+    oauth,
+    www_authenticate: wwwNorm,
+    auth_capture_version: AUTH_CAPTURE_VERSION,
+    full_digest: authCanon.full_digest,
+    blind_spots: authCanon.contract.blind_spots,
+    resource_metadata_url: includeResourceMetadata ? resourceMetadataUrl : null,
+  });
+  return routes;
 }
+
+export { AUTH_CAPTURE_VERSION, canonicaliseAuthGated };
 
 export function apiObservationRoute(endpointUrl, observation) {
   return {

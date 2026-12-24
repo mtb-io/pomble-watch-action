@@ -65,6 +65,8 @@ describe('cli commands', () => {
       assert.equal(doc.endpoints[0].status, 'auth_gated');
       assert.ok(doc.endpoints[0].blind_spots.includes('AUTH_GATED_TOOLS_LIST'));
       assert.ok(doc.endpoints[0].oauth_metadata_digest);
+      assert.match(doc.endpoints[0].full_digest, /^[0-9a-f]{64}$/);
+      assert.equal(doc.endpoints[0].auth_capture_version, 1);
     });
   });
 

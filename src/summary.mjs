@@ -34,6 +34,8 @@ function statusEmoji(status) {
       return 'drift';
     case 'policy_failure':
       return 'policy';
+    case 'unsupported':
+      return 'unsupported';
     default:
       return 'error';
   }
