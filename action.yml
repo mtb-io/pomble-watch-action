@@ -1,0 +1,72 @@
+name: 'Pomble Watch'
+description: >-
+  Baseline-anchored CI verification against a committed pomble.lock.json.
+  Never auto-updates or auto-trusts the latest upstream state.
+author: mtb labs
+branding:
+  icon: eye
+  color: orange
+
+inputs:
+  lockfile:
+    description: Path to the committed pomble.lock.json baseline
+    required: false
+    default: pomble.lock.json
+  api-url:
+    description: Pomble Watch API origin (no trailing slash)
+    required: false
+    default: https://pomblebot.com
+  api-key:
+    description: Optional Pomble Watch API key for authenticated reads
+    required: false
+    default: ''
+  fail-on-drift:
+    description: Fail the job when digests diverge from the lockfile (default true)
+    required: false
+    default: 'true'
+  fail-on-stale:
+    description: Fail when Pomble reports a stale observation (default false; warn only)
+    required: false
+    default: 'false'
+  fail-on-incomplete:
+    description: Fail when an observation is incomplete (default true)
+    required: false
+    default: 'true'
+  comment-summary:
+    description: Write a crisp Job Summary including explicit blind_spots
+    required: false
+    default: 'true'
+  mode:
+    description: Observation source. "api" (default) uses Pomble Watch; "direct" probes endpoints in the lockfile
+    required: false
+    default: api
+
+outputs:
+  status:
+    description: Result status (match, drift, policy_failure, error)
+    value: ${{ steps.run.outputs.status }}
+  drift-count:
+    description: Number of endpoints with unapproved drift
+    value: ${{ steps.run.outputs.drift-count }}
+  diff-summary:
+    description: Short semantic diff summary across endpoints
+    value: ${{ steps.run.outputs.diff-summary }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run pomble-watch check
+      id: run
+      shell: bash
+      env:
+        POMBLE_WATCH_LOCKFILE: ${{ inputs.lockfile }}
+        POMBLE_WATCH_API_URL: ${{ inputs.api-url }}
+        POMBLE_WATCH_API_KEY: ${{ inputs.api-key }}
+        POMBLE_WATCH_FAIL_ON_DRIFT: ${{ inputs.fail-on-drift }}
+        POMBLE_WATCH_FAIL_ON_STALE: ${{ inputs.fail-on-stale }}
+        POMBLE_WATCH_FAIL_ON_INCOMPLETE: ${{ inputs.fail-on-incomplete }}
+        POMBLE_WATCH_COMMENT_SUMMARY: ${{ inputs.comment-summary }}
+        POMBLE_WATCH_MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        node "${GITHUB_ACTION_PATH}/src/action.mjs"

@@ -1,0 +1,44 @@
+{
+  "name": "pomble-watch",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Baseline-anchored CI check and CLI for Pomble Watch (pomble.lock.json). Never auto-trusts upstream.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "pomble-watch": "./bin/pomble-watch.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "pomble-watch": "node ./bin/pomble-watch.mjs"
+  },
+  "files": [
+    "action.yml",
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "pomble",
+    "mcp",
+    "watch",
+    "lockfile",
+    "github-actions",
+    "ci"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mtb-io/pomble-watch-action.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mtb-io/pomble-watch-action/issues"
+  },
+  "homepage": "https://pomblebot.com/watch"
+}
