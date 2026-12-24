@@ -2,6 +2,9 @@
 import {
   canonicaliseOauthMetadata,
   extractTools,
+  jcsCanonicalize,
+  normaliseWwwAuthenticateChallenge,
+  parseWwwAuthenticateChallenge,
   stripVolatile,
 } from './canonical.mjs';
 
@@ -89,6 +92,59 @@ function oauthDigestOf(snapshot) {
   return null;
 }
 
+function wwwAuthenticateKey(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  if (snapshot.www_authenticate && typeof snapshot.www_authenticate === 'object') {
+    const normalised = normaliseWwwAuthenticateChallenge(snapshot.www_authenticate);
+    return normalised ? jcsCanonicalize(normalised) : null;
+  }
+  if (typeof snapshot.www_authenticate_header === 'string' && snapshot.www_authenticate_header) {
+    const normalised = normaliseWwwAuthenticateChallenge(
+      parseWwwAuthenticateChallenge(snapshot.www_authenticate_header),
+    );
+    return normalised ? jcsCanonicalize(normalised) : null;
+  }
+  if (typeof snapshot.www_authenticate_digest === 'string' && snapshot.www_authenticate_digest) {
+    return `digest:${snapshot.www_authenticate_digest.toLowerCase()}`;
+  }
+  return null;
+}
+
+function resourceMetadataKey(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  if (typeof snapshot.resource_metadata_url === 'string' && snapshot.resource_metadata_url) {
+    return snapshot.resource_metadata_url;
+  }
+  return null;
+}
+
+function authSurfaceChanged(previous, current) {
+  const prevOauth = oauthDigestOf(previous);
+  const currOauth = oauthDigestOf(current);
+  if (prevOauth !== currOauth && (prevOauth != null || currOauth != null)) return true;
+
+  const prevWww = wwwAuthenticateKey(previous);
+  const currWww = wwwAuthenticateKey(current);
+  if (prevWww !== currWww && (prevWww != null || currWww != null)) return true;
+
+  const prevResource = resourceMetadataKey(previous);
+  const currResource = resourceMetadataKey(current);
+  if (prevResource !== currResource && (prevResource != null || currResource != null)) return true;
+
+  const prevState = previous?.state || previous?.status || null;
+  const currState = current?.state || current?.status || null;
+  if (
+    (prevState === 'auth_gated' || currState === 'auth_gated')
+    && prevState
+    && currState
+    && prevState !== currState
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function summariseDiff(categories) {
   const parts = [];
   if (categories.tools_added?.length) {
@@ -148,10 +204,7 @@ export function semanticDiff(previous, current) {
   const currHost = hostOf(current);
   const host_changed = Boolean(prevHost && currHost && prevHost !== currHost);
 
-  const prevAuth = oauthDigestOf(previous);
-  const currAuth = oauthDigestOf(current);
-  const auth_changed =
-    prevAuth !== currAuth && (prevAuth != null || currAuth != null);
+  const auth_changed = authSurfaceChanged(previous, current);
 
   const categories = {
     tools_added: tools_added.sort(),

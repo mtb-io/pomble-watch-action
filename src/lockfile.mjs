@@ -169,7 +169,7 @@ export function endpointFromObservation(observation, { url } = {}) {
     throw new LockfileError(`Unknown observation status: ${status}`);
   }
 
-  return {
+  const entry = {
     url: endpointUrl,
     host: observation.host || hostFromUrl(endpointUrl),
     status,
@@ -183,6 +183,16 @@ export function endpointFromObservation(observation, { url } = {}) {
       : [],
     tools: Array.isArray(observation.tools) ? observation.tools : [],
   };
+  if (observation.auth_capture_version != null) {
+    entry.auth_capture_version = observation.auth_capture_version;
+  }
+  if (observation.www_authenticate && typeof observation.www_authenticate === 'object') {
+    entry.www_authenticate = observation.www_authenticate;
+  }
+  if (typeof observation.resource_metadata_url === 'string' && observation.resource_metadata_url) {
+    entry.resource_metadata_url = observation.resource_metadata_url;
+  }
+  return entry;
 }
 
 export function buildLockfile({

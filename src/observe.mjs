@@ -1,9 +1,14 @@
 // Direct (credential-free) MCP endpoint observation for `pomble-watch init`
 // and `--mode direct` checks. Uses hardenedFetch; callers inject mocks in tests.
 import {
+  AUTH_CAPTURE_VERSION,
   CANONICAL_VERSION,
+  canonicaliseAuthGated,
   canonicaliseCapability,
   canonicaliseOauthMetadata,
+  jcsCanonicalize,
+  normaliseWwwAuthenticateChallenge,
+  parseWwwAuthenticateChallenge,
   sha256Hex,
 } from './canonical.mjs';
 import {
@@ -208,6 +213,8 @@ async function fetchOauthMetadata(resourceMetadataUrl, fetchImpl, {
 
 async function handleAuthGated(observation, response, fetchImpl, fetchOptions) {
   const www = headerGet(response.headers, 'www-authenticate');
+  const wwwHeader = Array.isArray(www) ? www.join(', ') : (www || null);
+  const www_authenticate = parseWwwAuthenticateChallenge(wwwHeader);
   const resourceMetadataUrl = parseResourceMetadataUrl(www, {
     allowLoopback: fetchOptions.allowLoopback,
   });
@@ -220,24 +227,43 @@ async function handleAuthGated(observation, response, fetchImpl, fetchOptions) {
       const fetched = await fetchOauthMetadata(resourceMetadataUrl, fetchImpl, fetchOptions);
       oauth_metadata = fetched.metadata;
       oauth_metadata_digest = fetched.digest;
-    } catch (err) {
+    } catch {
+      // Do not hash variable err.message into the digest (false auth_changed).
       blind_spots.push('OAUTH_METADATA_FETCH_FAILED');
-      oauth_metadata_digest = sha256Hex(`fetch_failed:${err.code || err.message}`);
+      oauth_metadata_digest = null;
     }
   } else {
     blind_spots.push('NO_RFC9728_RESOURCE_METADATA');
   }
 
-  return {
+  // Persist only stable structural WWW-Authenticate params (no volatile tokens).
+  const wwwNorm = normaliseWwwAuthenticateChallenge(www_authenticate);
+  const wwwDigest = wwwNorm
+    ? sha256Hex(jcsCanonicalize(wwwNorm))
+    : null;
+
+  const gated = {
     ...observation,
     state: 'auth_gated',
     http_status: response.status,
     oauth_metadata,
     oauth_metadata_digest,
+    www_authenticate: wwwNorm,
+    www_authenticate_header: wwwHeader
+      ? String(wwwHeader).slice(0, 4096)
+      : null,
+    www_authenticate_digest: wwwDigest,
     resource_metadata_url: resourceMetadataUrl,
+    auth_capture_version: AUTH_CAPTURE_VERSION,
     blind_spots,
     error: null,
     error_code: null,
+  };
+  const canon = canonicaliseAuthGated(gated);
+  return {
+    ...gated,
+    full_digest: canon.full_digest,
+    canonical_json: canon.canonical_json,
   };
 }
 
